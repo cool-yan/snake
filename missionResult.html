@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mission Result Screens</title>
+<style>
+:root{--bg:#090f0b;--panel:#111b13;--line:#46552d;--olive:#a8b85a;--muted:#aeb69a;--white:#eeeeda;--gold:#d4ad35;--red:#c66c4e;--green:#8fae52}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;color:var(--white);font-family:"Arial Narrow",Impact,"Segoe UI",sans-serif;background:radial-gradient(ellipse at 50% 35%,#26321c 0%,#111910 48%,#060a07 100%)}
+.frame{width:min(100%,1000px);min-height:620px;position:relative;overflow:hidden;border:2px solid #53603a;background:linear-gradient(145deg,#172116,#080e0a 70%);box-shadow:0 18px 60px #000b,inset 0 0 0 8px #080d09,inset 0 0 0 10px #303b26;padding:26px 34px 30px;clip-path:polygon(0 18px,18px 0,calc(100% - 24px) 0,100% 24px,100% calc(100% - 18px),calc(100% - 18px) 100%,18px 100%,0 calc(100% - 18px))}
+.topbar{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #465333;padding:4px 4px 18px}.brand{font-size:15px;letter-spacing:3px;color:var(--olive);font-weight:800}.status{font-size:12px;letter-spacing:2px;color:#89956d}
+.screen{display:none;text-align:center;padding:42px 20px 18px;animation:appear .25s ease-out}.screen.active{display:block}@keyframes appear{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.symbol{width:116px;height:116px;margin:0 auto 22px;display:grid;place-items:center;border:2px solid var(--line);background:linear-gradient(145deg,#26341f,#101810);clip-path:polygon(25% 0,75% 0,100% 25%,100% 75%,75% 100%,25% 100%,0 75%,0 25%);font-size:62px;font-weight:900;text-shadow:0 4px 14px #0008}
+.failure .symbol{color:var(--red);border-color:#8a4937}.success .symbol{color:var(--green);border-color:#718c3e}
+.eyebrow{font-size:13px;letter-spacing:4px;color:var(--muted);font-weight:700}h1{font-size:clamp(38px,6vw,62px);letter-spacing:3px;line-height:1;margin:12px 0 14px;text-transform:uppercase}.failure h1{color:#d98260}.success h1{color:#b4ce69}
+.subtitle{font-family:"Segoe UI",sans-serif;color:#c2c9b1;font-size:16px;line-height:1.6;margin:0 auto;max-width:560px}
+.stats{display:flex;justify-content:center;gap:12px;margin:30px auto 26px;flex-wrap:wrap}.stat{min-width:150px;padding:15px 22px;background:#111a12;border:1px solid #3d4a2d}.stat small{display:block;color:#9ca889;font-size:11px;letter-spacing:2px;margin-bottom:8px}.stat strong{font-size:23px;letter-spacing:1px}.failure .stat strong{color:#d98260}.success .stat strong{color:#c0d879}
+.actions{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:26px}button{min-width:240px;padding:17px 26px;border:1px solid #e3c45c;background:linear-gradient(#e0bf4d,#b58b22);color:#14180d;font:900 18px "Arial Narrow",Impact,sans-serif;letter-spacing:2px;text-transform:uppercase;cursor:pointer;clip-path:polygon(12px 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%,0 12px);transition:filter .15s,transform .15s}
+button:hover{filter:brightness(1.15);transform:translateY(-2px)}.footer{position:absolute;bottom:18px;left:34px;right:34px;display:flex;justify-content:space-between;color:#687456;font-size:10px;letter-spacing:2px;border-top:1px solid #293523;padding-top:12px}
+@media(max-width:600px){body{padding:10px}.frame{padding:18px 14px 48px;min-height:650px}.screen{padding:38px 4px 12px}.stat{min-width:125px;flex:1}button{width:100%;min-width:0}.footer{left:16px;right:16px;font-size:8px}}
+</style></head>
+<body><main class="frame">
+<header class="topbar"><div class="brand">FIELD OPERATIONS // MISSION CONTROL</div><div class="status">SECTOR A-01</div></header>
+<section id="failure" class="screen failure active">
+<div class="symbol">×</div><div class="eyebrow">MISSION STATUS // FAILURE</div><h1>Mission Failed</h1>
+<p class="subtitle">The target area was not cleared in time. The invasive snail population remains active.</p>
+<div class="stats"><div class="stat"><small>CAPTURED</small><strong>12 / 25</strong></div><div class="stat"><small>TIME LEFT</small><strong>00:00</strong></div><div class="stat"><small>AREA STATUS</small><strong>UNCLEARED</strong></div></div>
+<p class="subtitle">Review your approach and try the operation again.</p><div class="actions"><button onclick="showScreen('success')">↻ &nbsp; Retry Mission</button></div>
+</section>
+<section id="success" class="screen success">
+<div class="symbol">✓</div><div class="eyebrow">MISSION STATUS // COMPLETE</div><h1>Mission Successful</h1>
+<p class="subtitle">Target objectives completed. The designated rice field area has been cleared.</p>
+<div class="stats"><div class="stat"><small>CAPTURED</small><strong>25 / 25</strong></div><div class="stat"><small>TIME USED</small><strong>18:42</strong></div><div class="stat"><small>AREA STATUS</small><strong>CLEARED</strong></div></div>
+<p class="subtitle">Good work. The local ecosystem is one step closer to recovery.</p><div class="actions"><button onclick="showScreen('failure')">⌂ &nbsp; Back to Main Menu</button></div>
+</section>
+<footer class="footer"><span>INVASIVE SPECIES CONTROL PROGRAM</span><span>TRAINING BUILD // UI PROTOTYPE</span></footer>
+</main>
+<script>
+function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));document.getElementById(id).classList.add('active')}
+</script></body></html>
