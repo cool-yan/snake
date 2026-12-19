@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>头部追踪</title>
+<style>
+  :root{
+    --bg:#dfe5ea; --panel:#f4f6f8; --ink:#13222d; --muted:#5c6b77;
+    --line:#b9c4cd; --accent:#2446e8; --warn:#c2410c;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#10181e; --panel:#18232b; --ink:#e6edf2; --muted:#8a9aa6; --line:#2c3b46; --accent:#7f98ff; --warn:#fb923c; }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:15px/1.6 "Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    padding:20px;
+  }
+  .app{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:18px}
+  @media(max-width:860px){.app{grid-template-columns:1fr}}
+  h1{font-size:22px;margin:0 0 4px;font-weight:700;letter-spacing:.02em}
+  header{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px}
+  header p{margin:0;color:var(--muted)}
+  .btns{display:flex;gap:8px;flex-wrap:wrap}
+  button{
+    font:inherit;color:var(--ink);background:var(--panel);border:1.5px solid var(--ink);
+    padding:7px 16px;border-radius:4px;cursor:pointer;
+  }
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .stage{position:relative;background:#000;border:1.5px solid var(--ink);border-radius:4px;overflow:hidden;aspect-ratio:4/3}
+  video,#overlay{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+  .status{
+    position:absolute;left:0;right:0;bottom:0;padding:8px 12px;
+    background:rgba(0,0,0,.65);color:#fff;font-size:13px
+  }
+  .status.err{background:rgba(194,65,12,.92)}
+  .side{display:flex;flex-direction:column;gap:14px}
+  .card{background:var(--panel);border:1.5px solid var(--line);border-radius:4px;padding:14px}
+  .card h2{font-size:15px;margin:0 0 10px;font-weight:700}
+  .readout{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .readout div{border-left:3px solid var(--accent);padding-left:10px}
+  .readout b{display:block;font-size:26px;font-variant-numeric:tabular-nums;line-height:1.1}
+  .readout span{color:var(--muted);font-size:13px}
+  canvas.view{width:100%;display:block;background:var(--bg);border:1px solid var(--line);border-radius:3px}
+  .opts{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:13px;color:var(--muted)}
+  .opts label{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .hint{font-size:13px;color:var(--muted);margin:8px 0 0}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>头部追踪</h1>
+      <p>用摄像头实时识别你的头部位置和朝向，视频只在本机处理，不会上传。</p>
+    </div>
+    <div class="btns">
+      <button id="startBtn" class="primary">开启摄像头</button>
+      <button id="calBtn" disabled>校准为正前方</button>
+    </div>
+  </header>
+
+  <section>
+    <div class="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="status" class="status">点击“开启摄像头”开始。</div>
+    </div>
+    <div class="opts">
+      <label><input type="checkbox" id="showPts" checked> 显示面部点</label>
+      <label><input type="checkbox" id="invYaw"> 反转左右转头</label>
+      <label><input type="checkbox" id="invPitch"> 反转抬头低头</label>
+      <label><input type="checkbox" id="invRoll"> 反转歪头</label>
+    </div>
+  </section>
+
+  <aside class="side">
+    <div class="card">
+      <h2>头部姿态（度）</h2>
+      <div class="readout">
+        <div><b id="yawV">0</b><span>左右转 Yaw</span></div>
+        <div><b id="pitchV">0</b><span>抬低头 Pitch</span></div>
+        <div><b id="rollV">0</b><span>歪头 Roll</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>方向模型</h2>
+      <canvas id="cubeC" class="view" width="480" height="260"></canvas>
+      <p class="hint">立方体的朝向和你的头一致。如果方向反了，勾选左边对应的“反转”。</p>
+    </div>
+    <div class="card">
+      <h2>视差窗口</h2>
+      <canvas id="parC" class="view" width="480" height="260"></canvas>
+      <p class="hint">移动头部或靠近屏幕，画面里的层会按深度错开，像在看一扇窗。</p>
+    </div>
+  </aside>
+</div>
+
+<script type="module">
+import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+const $ = id => document.getElementById(id);
+const video = $("video"), overlay = $("overlay"), octx = overlay.getContext("2d");
+const statusEl = $("status"), startBtn = $("startBtn"), calBtn = $("calBtn");
+const cubeC = $("cubeC").getContext("2d"), parC = $("parC").getContext("2d");
+
+const MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const WASM  = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
+
+let landmarker = null, running = false, lastVideoTime = -1;
+const raw  = { yaw:0, pitch:0, roll:0, x:0.5, y:0.5, size:0.3 };
+const base = { yaw:0, pitch:0, roll:0, x:0.5, y:0.5, size:0.3 };
+const sm   = { yaw:0, pitch:0, roll:0, x:0, y:0, z:0 };   // 平滑后的值（相对校准点）
+let hasFace = false;
+
+function setStatus(msg, err=false){
+  statusEl.textContent = msg;
+  statusEl.classList.toggle("err", err);
+}
+
+async function init(){
+  startBtn.disabled = true;
+  try{
+    setStatus("正在加载识别模型…");
+    const fileset = await FilesetResolver.forVisionTasks(WASM);
+    const opts = delegate => ({
+      baseOptions:{ modelAssetPath: MODEL, delegate },
+      runningMode:"VIDEO", numFaces:1,
+      outputFacialTransformationMatrixes:true
+    });
+    try { landmarker = await FaceLandmarker.createFromOptions(fileset, opts("GPU")); }
+    catch(e){ landmarker = await FaceLandmarker.createFromOptions(fileset, opts("CPU")); }
+
+    setStatus("请在浏览器弹窗中允许使用摄像头…");
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video:{ width:{ideal:960}, height:{ideal:720}, facingMode:"user" }, audio:false
+    });
+    video.srcObject = stream;
+    await video.play();
+    overlay.width = video.videoWidth; overlay.height = video.videoHeight;
+    running = true; calBtn.disabled = false;
+    startBtn.textContent = "运行中";
+    setStatus("正在追踪。把脸放进画面中央。");
+    loop();
+  }catch(e){
+    console.error(e);
+    let msg = "启动失败：" + (e && e.message ? e.message : e);
+    if (e && e.name === "NotAllowedError") msg = "没有摄像头权限。请在地址栏允许摄像头后刷新页面。";
+    if (e && e.name === "NotFoundError") msg = "没有找到摄像头。";
+    setStatus(msg, true);
+    startBtn.disabled = false;
+  }
+}
+
+function matrixToEuler(d){
+  // d 为列主序 4x4 矩阵
+  const r02 = d[8], r12 = d[9], r22 = d[10], r01 = d[4], r00 = d[0];
+  const yaw   = Math.asin(Math.max(-1, Math.min(1, r02)));
+  const pitch = Math.atan2(-r12, r22);
+  const roll  = Math.atan2(-r01, r00);
+  const k = 180/Math.PI;
+  return { yaw:yaw*k, pitch:pitch*k, roll:roll*k };
+}
+
+function detect(){
+  if (video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+  const res = landmarker.detectForVideo(video, performance.now());
+  octx.clearRect(0,0,overlay.width,overlay.height);
+  const lm = res.faceLandmarks && res.faceLandmarks[0];
+  hasFace = !!lm;
+  if (!lm){ setStatus("没有检测到人脸"); return; }
+  setStatus("正在追踪");
+
+  // 位置：鼻尖；距离：左右脸颊宽度
+  const nose = lm[1], l = lm[234], r = lm[454];
+  raw.x = 1 - nose.x;               // 镜像
+  raw.y = nose.y;
+  raw.size = Math.hypot(l.x - r.x, l.y - r.y);
+
+  const m = res.facialTransformationMatrixes && res.facialTransformationMatrixes[0];
+  if (m){
+    const e = matrixToEuler(m.data);
+    raw.yaw = e.yaw; raw.pitch = e.pitch; raw.roll = e.roll;
+  }
+
+  if ($("showPts").checked){
+    octx.fillStyle = "rgba(120,255,200,.85)";
+    const W = overlay.width, H = overlay.height;
+    for (const p of lm){ octx.fillRect(p.x*W-1, p.y*H-1, 2, 2); }
+    octx.strokeStyle = "#ffcf33"; octx.lineWidth = 3;
+    octx.beginPath(); octx.arc(nose.x*W, nose.y*H, 9, 0, Math.PI*2); octx.stroke();
+  }
+}
+
+function update(){
+  const sgn = { yaw:$("invYaw").checked?-1:1, pitch:$("invPitch").checked?-1:1, roll:$("invRoll").checked?-1:1 };
+  const a = 0.35; // 平滑系数
+  const t = {
+    yaw:   sgn.yaw   * (raw.yaw   - base.yaw),
+    pitch: sgn.pitch * (raw.pitch - base.pitch),
+    roll:  sgn.roll  * (raw.roll  - base.roll),
+    x: (raw.x - base.x) * 2,                       // 约 -1..1
+    y: (raw.y - base.y) * 2,
+    z: Math.log(raw.size / base.size) * 3          // 正数 = 靠近
+  };
+  for (const k in t) sm[k] += (t[k] - sm[k]) * a;
+  $("yawV").textContent = Math.round(sm.yaw);
+  $("pitchV").textContent = Math.round(sm.pitch);
+  $("rollV").textContent = Math.round(sm.roll);
+}
+
+/* ---------- 方向立方体 ---------- */
+const V = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+const E = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+function rot(p, yaw, pitch, roll){
+  let [x,y,z] = p;
+  let c = Math.cos(roll), s = Math.sin(roll);   [x,y] = [x*c - y*s, x*s + y*c];
+  c = Math.cos(pitch); s = Math.sin(pitch);     [y,z] = [y*c - z*s, y*s + z*c];
+  c = Math.cos(yaw);   s = Math.sin(yaw);       [x,z] = [x*c + z*s, -x*s + z*c];
+  return [x,y,z];
+}
+function css(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+function drawCube(){
+  const c = cubeC, W = 480, H = 260;
+  c.clearRect(0,0,W,H);
+  const d = Math.PI/180, sc = 62, cx = W/2, cy = H/2;
+  const pts = V.map(v => {
+    // 立方体前面（z=+1）代表“脸”
+    const [x,y,z] = rot(v, sm.yaw*d, -sm.pitch*d, -sm.roll*d);
+    const f = 5/(5 - z*0.6);
+    return [cx + x*sc*f, cy - y*sc*f, z];
+  });
+  c.lineWidth = 2; c.strokeStyle = css("--ink"); c.lineJoin = "round";
+  for (const [a,b] of E){ c.beginPath(); c.moveTo(pts[a][0],pts[a][1]); c.lineTo(pts[b][0],pts[b][1]); c.stroke(); }
+  // 脸面（顶点 4-7）
+  c.fillStyle = css("--accent"); c.globalAlpha = .28;
+  c.beginPath(); [4,5,6,7].forEach((i,k)=>k?c.lineTo(pts[i][0],pts[i][1]):c.moveTo(pts[i][0],pts[i][1])); c.closePath(); c.fill();
+  c.globalAlpha = 1;
+  // 鼻子方向
+  const n0 = rot([0,0,1], sm.yaw*d, -sm.pitch*d, -sm.roll*d);
+  const n1 = rot([0,0,2], sm.yaw*d, -sm.pitch*d, -sm.roll*d);
+  c.strokeStyle = css("--warn"); c.lineWidth = 4;
+  c.beginPath(); c.moveTo(cx + n0[0]*sc, cy - n0[1]*sc); c.lineTo(cx + n1[0]*sc, cy - n1[1]*sc); c.stroke();
+}
+
+/* ---------- 视差窗口 ---------- */
+function drawParallax(){
+  const c = parC, W = 480, H = 260;
+  c.clearRect(0,0,W,H);
+  const layers = [
+    { depth:0.0,  color:"#9db4c4", label:"远山" },
+    { depth:0.35, color:"#6f93ab", label:"" },
+    { depth:0.7,  color:"#41708f", label:"" },
+    { depth:1.0,  color:"#1f4d6e", label:"" },
+  ];
+  c.save();
+  // 窗口边框
+  const pad = 18;
+  c.beginPath(); c.rect(pad, pad, W-2*pad, H-2*pad); c.clip();
+  c.fillStyle = css("--panel"); c.fillRect(0,0,W,H);
+
+  layers.forEach((L, i) => {
+    const ox = -sm.x * 60 * L.depth;
+    const oy = -sm.y * 36 * L.depth;
+    const s  = 1 + sm.z * 0.25 * L.depth;
+    c.save();
+    c.translate(W/2 + ox, H/2 + oy); c.scale(s, s); c.translate(-W/2, -H/2);
+    c.fillStyle = L.color;
+    // 每层画几座三角山 / 方块
+    const n = 3 + i;
+    for (let k = 0; k < n; k++){
+      const bw = 150 - i*14, bh = 70 + i*28;
+      const x = (k + .5) * (W / n) - bw/2 + (i%2 ? 20 : -10);
+      c.beginPath(); c.moveTo(x, H); c.lineTo(x + bw/2, H - bh); c.lineTo(x + bw, H); c.closePath(); c.fill();
+    }
+    c.restore();
+  });
+  // 前景小圆（最近层）
+  const fx = -sm.x * 90 + W/2, fy = -sm.y * 54 + H*0.35, fs = 1 + sm.z*0.4;
+  c.fillStyle = css("--warn");
+  c.beginPath(); c.arc(fx, fy, 16*fs, 0, Math.PI*2); c.fill();
+  c.restore();
+  c.strokeStyle = css("--ink"); c.lineWidth = 3; c.strokeRect(pad, pad, W-2*pad, H-2*pad);
+}
+
+function loop(){
+  if (!running) return;
+  detect(); update(); drawCube(); drawParallax();
+  requestAnimationFrame(loop);
+}
+
+startBtn.addEventListener("click", init);
+calBtn.addEventListener("click", () => {
+  if (!hasFace) return;
+  Object.assign(base, raw);
+  setStatus("已校准：当前姿势为正前方");
+});
+
+// 未启动时也画一次静态图
+drawCube(); drawParallax();
+</script>
+</body>
+</html>
